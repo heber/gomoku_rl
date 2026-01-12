@@ -1,9 +1,6 @@
 import numpy as np
 import torch
 
-import numpy as np
-import torch
-
 
 class RolloutBuffer:
     """
@@ -35,6 +32,7 @@ class RolloutBuffer:
         returns (np.ndarray): 存储回报的 NumPy 数组。
         ptr (int): 指示缓冲区中下一个可用位置的指针。
     """
+
     def __init__(self, buffer_size, board_size, gae_lambda, gamma, device):
         self.buffer_size = buffer_size
         self.board_shape = (board_size, board_size)
@@ -42,10 +40,11 @@ class RolloutBuffer:
         self.num_channels = 4
         self.gae_lambda = gae_lambda
         self.gamma = gamma
-        self.gamma = gamma
         self.device = device
 
-        self.states = np.zeros((buffer_size, self.num_channels, *self.board_shape), dtype=np.float32)
+        self.states = np.zeros(
+            (buffer_size, self.num_channels, *self.board_shape), dtype=np.float32
+        )  # 这里的buffer_size表示时间步长
         self.actions = np.zeros((buffer_size,), dtype=np.int64)
         self.log_probs = np.zeros((buffer_size,), dtype=np.float32)
         self.rewards = np.zeros((buffer_size,), dtype=np.float32)
@@ -55,8 +54,8 @@ class RolloutBuffer:
         self.advantages = np.zeros((buffer_size,), dtype=np.float32)
         self.returns = np.zeros((buffer_size,), dtype=np.float32)
 
-        self.ptr = 0 # 缓冲区当前存储数据的指针
-        self.path_start_idx = 0 # 当前轨迹段的起始索引
+        self.ptr = 0  # 缓冲区当前存储数据的指针
+        self.path_start_idx = 0  # 当前轨迹段的起始索引
 
     def store(self, state, action, log_prob, reward, value, done):
         """
@@ -99,6 +98,7 @@ class RolloutBuffer:
         advantage = 0
 
         for t in reversed(range(len(rewards))):
+            # 步 1：确定下一步的终止状态与价值
             if t == len(rewards) - 1:
                 next_non_terminal = 1.0 - float(last_done)
                 next_value = last_value
@@ -106,10 +106,17 @@ class RolloutBuffer:
                 next_non_terminal = 1.0 - float(dones[t + 1])
                 next_value = self.values[t + 1]
 
-            # TD Error
+            # TD error
+            # 步 2：计算 δ_t (一步时序差分残差)
+            # δ_t = r_t + γ(1-d_{t+1})V(s_{t+1}) - V(s_t)
             delta = rewards[t] + self.gamma * next_value * next_non_terminal - values[t]
-            # GAE 优势
-            advantage = delta + self.gamma * self.gae_lambda * next_non_terminal * advantage
+            # GAE 优势 (从后往前反向逐步计算)
+            # 步 3：递推 A_t
+            # A_t = δ_t + γλ(1-d_{t+1})A_{t+1}
+            advantage = (
+                delta + self.gamma * self.gae_lambda * next_non_terminal * advantage
+            )
+            # 步 4：存储与计算 R̂_t
             self.advantages[t + self.path_start_idx] = advantage
             # return = advantage + value
             self.returns[t + self.path_start_idx] = advantage + values[t]
@@ -117,7 +124,9 @@ class RolloutBuffer:
         # 对当前批次的advantage进行归一化
         current_advantages = self.advantages[path_slice]
         if len(current_advantages) > 1:  # 避免单步除以零
-            norm_advantages = (current_advantages - np.mean(current_advantages)) / (np.std(current_advantages) + 1e-8)
+            norm_advantages = (current_advantages - np.mean(current_advantages)) / (
+                np.std(current_advantages) + 1e-8
+            )
             self.advantages[path_slice] = norm_advantages
         elif len(current_advantages) == 1:
             self.advantages[self.path_start_idx] = 0
@@ -144,12 +153,24 @@ class RolloutBuffer:
         for start_idx in range(0, total_samples, batch_size):
             batch_indices = indices[start_idx : start_idx + batch_size]
             yield (
-                torch.tensor(self.states[batch_indices], dtype=torch.float32).to(self.device),
-                torch.tensor(self.actions[batch_indices], dtype=torch.long).to(self.device),
-                torch.tensor(self.log_probs[batch_indices], dtype=torch.float32).to(self.device),
-                torch.tensor(self.returns[batch_indices], dtype=torch.float32).to(self.device),
-                torch.tensor(self.advantages[batch_indices], dtype=torch.float32).to(self.device),
-                torch.tensor(self.values[batch_indices], dtype=torch.float32).to(self.device)
+                torch.tensor(self.states[batch_indices], dtype=torch.float32).to(
+                    self.device
+                ),
+                torch.tensor(self.actions[batch_indices], dtype=torch.long).to(
+                    self.device
+                ),
+                torch.tensor(self.log_probs[batch_indices], dtype=torch.float32).to(
+                    self.device
+                ),
+                torch.tensor(self.returns[batch_indices], dtype=torch.float32).to(
+                    self.device
+                ),
+                torch.tensor(self.advantages[batch_indices], dtype=torch.float32).to(
+                    self.device
+                ),
+                torch.tensor(self.values[batch_indices], dtype=torch.float32).to(
+                    self.device
+                ),
             )
 
     def clear(self):
@@ -158,8 +179,3 @@ class RolloutBuffer:
         """
         self.ptr = 0
         self.path_start_idx = 0
-
-
-
-
-

@@ -2,56 +2,67 @@ import collections
 import math
 import time
 
+import numpy as np
 import torch
 import torch.nn.functional as F
-import numpy as np
-from torch import optim
-
 from agents.basic import Agent
 from agents.net import PolicyValueNet
+from torch import optim
 
 
 class MCTSNode:
     """MCTS树中的节点。"""
+
     def __init__(self, parent, prior_p, board_state, current_player, last_move_loc):
-        self.parent: MCTSNode = parent # 父节点
-        self.children: dict[int, MCTSNode] = {} # 动作 -> 子节点 的映射
+        self.parent: MCTSNode = parent  # 父节点
+        self.children: dict[int, MCTSNode] = {}  # 动作 -> 子节点 的映射
 
-        self.board_state = board_state.copy() if board_state is not None else None# 存储该节点的棋盘状态
-        self.current_player = current_player # 该状态下轮到谁行动
-        self.last_move_loc = last_move_loc # 导致到达此状态的上一步落子的位置 (行, 列)
+        self.board_state = (
+            board_state.copy() if board_state is not None else None
+        )  # 存储该节点的棋盘状态
+        self.current_player = current_player  # 该状态下轮到谁行动
+        self.last_move_loc = last_move_loc  # 导致到达此状态的上一步落子的位置 (行, 列)
 
-        self._visit_count = 0 # N(s,a): 从父节点选择动作 a 到达此节点的访问次数
-        self._total_value = 0.0 # W(s,a): 通过此节点反向传播的总价值
+        self._visit_count = 0  # N(s,a): 从父节点选择动作 a 到达此节点的访问次数
+        self._total_value = 0.0  # W(s,a): 通过此节点反向传播的总价值
         self._quality_value = 0.0  # Q(s,a): 平均价值 (W/N)
         self._prior_p = prior_p  # P(s,a): 从父节点选择动作 a 的先验概率
 
     def expand(self, action_priors):
         """
-            扩展当前节点，为所有合法动作创建子节点。
-            action_priors: 一个包含 (action, prior_p) 元组的列表。
+        扩展当前节点，为所有合法动作创建子节点。
+        action_priors: 一个包含 (action, prior_p) 元组的列表。
         """
         for action, prior_p in action_priors:
             if action not in self.children:
-                self.children[action] = MCTSNode(parent=self, prior_p=prior_p,
-                                                 board_state=None, current_player=None, last_move_loc=None)
+                self.children[action] = MCTSNode(
+                    parent=self,
+                    prior_p=prior_p,
+                    board_state=None,
+                    current_player=None,
+                    last_move_loc=None,
+                )
 
     def select_child(self, c_puct):
         """
-            使用 PUCT 公式选择要探索的子节点。
-            PUCT(s,a) = Q(s,a) + U(s,a)
-            U(s,a) = c_puct * P(s,a) * sqrt(N(s)) / (1 + N(s,a))
-            其中 N(s) 是父节点(当前节点)的总访问次数。
+        使用 PUCT 公式选择要探索的子节点。
+        PUCT(s,a) = Q(s,a) + U(s,a)
+        U(s,a) = c_puct * P(s,a) * sqrt(N(s)) / (1 + N(s,a))
+        其中 N(s) 是父节点(当前节点)的总访问次数。
         """
-        best_score = -float('inf')
+        best_score = -float("inf")
         best_action = -1
         best_child = None
 
         parent_visit_count = self.get_visit_count()
 
         for action, child in self.children.items():
-            u_score = (c_puct * child.get_prior_p() *
-                       math.sqrt(parent_visit_count) / (1 + child.get_visit_count()))
+            u_score = (
+                c_puct
+                * child.get_prior_p()
+                * math.sqrt(parent_visit_count)
+                / (1 + child.get_visit_count())
+            )
             score = child.get_quality_value() + u_score
             if score > best_score:
                 best_score = score
@@ -62,7 +73,9 @@ class MCTSNode:
     def update(self, value):
         self._visit_count += 1
         self._total_value += value
-        self._quality_value = self._total_value / self._visit_count if self._visit_count > 0 else 0.0
+        self._quality_value = (
+            self._total_value / self._visit_count if self._visit_count > 0 else 0.0
+        )
 
     def update_recursive(self, value):
         """递归地向上更新父节点。"""
@@ -96,13 +109,24 @@ class MCTSNode:
             prior_p = self._prior_p.item()
         else:
             prior_p = self._prior_p
-        return (f"Node(Player:{self.current_player}, N:{self._visit_count}, W:{total_value:.2f}, "
-                f"Q:{quality_value:.2f}, P:{prior_p:.3f})")
+        return (
+            f"Node(Player:{self.current_player}, N:{self._visit_count}, W:{total_value:.2f}, "
+            f"Q:{quality_value:.2f}, P:{prior_p:.3f})"
+        )
+
 
 class MCTS:
     """蒙特卡洛树搜索实现。"""
-    def __init__(self, net: PolicyValueNet, c_puct=1.0, n_simulations=100, device=torch.device("cpu"),
-                 win_len=5, action_to_location_map=None):
+
+    def __init__(
+        self,
+        net: PolicyValueNet,
+        c_puct=1.0,
+        n_simulations=100,
+        device=torch.device("cpu"),
+        win_len=5,
+        action_to_location_map=None,
+    ):
         self.net = net
         self.c_puct = c_puct  # PUCT 公式中的探索常数
         self.n_simulations = n_simulations  # 每次移动执行的 MCTS 模拟次数
@@ -118,7 +142,9 @@ class MCTS:
             raise ValueError("MCTS 初始化需要传入 action_to_location_map")
 
     def _preprocess_state(self, board_state, current_player_id, last_move_loc):
-        processed_state = np.zeros((self.num_channels, self.board_size, self.board_size), dtype=np.float32)
+        processed_state = np.zeros(
+            (self.num_channels, self.board_size, self.board_size), dtype=np.float32
+        )
         # channel 0: 当前我方棋子
         processed_state[0] = (board_state == current_player_id).astype(np.float32)
         # channel 1: 当前对方棋子
@@ -130,29 +156,46 @@ class MCTS:
                 processed_state[2, r, c] = 1.0
         # channel 3: 玩家 ID (1.0 对于 id=1, 0.0 对应id=-1)
         if current_player_id == 1:
-            processed_state[3] = np.full((self.board_size, self.board_size), 1.0, dtype=np.float32)
+            processed_state[3] = np.full(
+                (self.board_size, self.board_size), 1.0, dtype=np.float32
+            )
         else:
-            processed_state[3] = np.full((self.board_size, self.board_size), 0.0, dtype=np.float32)
+            processed_state[3] = np.full(
+                (self.board_size, self.board_size), 0.0, dtype=np.float32
+            )
         return processed_state
 
+    # 这个函数把神经网络的原始输出转换为 MCTS 可以使用的先验概率和价值评估
     def get_policy_value(self, node: MCTSNode):
         """使用网络评估节点状态，获取策略和价值。"""
         if node.board_state is None:
             raise ValueError("Node board_state is None, cannot evaluate.")
 
-        state_input = self._preprocess_state(node.board_state, node.current_player, node.last_move_loc)
-        state_tensor = torch.tensor(state_input, dtype=torch.float32).unsqueeze(0).to(self.device)
+        state_input = self._preprocess_state(
+            node.board_state, node.current_player, node.last_move_loc
+        )
+        # batch_size 1
+        state_tensor = (
+            torch.tensor(state_input, dtype=torch.float32).unsqueeze(0).to(self.device)
+        )
 
-        self.net.eval()
-        with torch.no_grad():
+        self.net.eval()  # 评估模式，禁用 dropout/batch_normal 等
+        with torch.no_grad():  # 不计算梯度，节省内存
             action_logits, value = self.net(state_tensor)
+        # 网络输出
+        # action_logits: (1, action_dim) 未经过 softmax 的动作 logits,
+        # 这里的action_dim = board_size * board_size
+        # value: (1, 1) 当前玩家的估计价值
 
-        mask_tensor = (state_tensor[0, 0, :, :].flatten() + state_tensor[0, 1, :, :].flatten() == 0)
+        mask_tensor = (
+            state_tensor[0, 0, :, :].flatten() + state_tensor[0, 1, :, :].flatten() == 0
+        )
         mask_np = mask_tensor.cpu().numpy()
         if not mask_tensor.any():  # 如果没有合法动作
             return [], value
         else:
-            action_logits = action_logits.masked_fill(~mask_tensor, float('-inf'))
+            # 将已占用位置的动作 logits 设为 -inf，确保 softmax 后概率为0
+            action_logits = action_logits.masked_fill(~mask_tensor, float("-inf"))
             action_probs = F.softmax(action_logits, dim=-1)
             action_probs_np = action_probs.cpu().numpy()[0]
 
@@ -185,12 +228,17 @@ class MCTS:
                 # 设置子节点的状态、下一个玩家以及导致此状态的最后一步位置
                 selected_child_node.board_state = child_board
                 selected_child_node.current_player = -player_who_moved  # 轮到对手
-                selected_child_node.last_move_loc = (r, c)  # 动作 (r,c)导致了当前子节点状态
+                selected_child_node.last_move_loc = (
+                    r,
+                    c,
+                )  # 动作 (r,c)导致了当前子节点状态
 
             # 移动到选中的子节点，继续向下搜索
             current_node = selected_child_node
 
-        is_terminal, winner = self._check_terminal(current_node.board_state, current_node.last_move_loc)
+        is_terminal, winner = self._check_terminal(
+            current_node.board_state, current_node.last_move_loc
+        )
 
         if is_terminal:
             if winner == 0:
@@ -212,7 +260,6 @@ class MCTS:
     def run_simulations(self, root_node: MCTSNode):
         for _ in range(self.n_simulations):
             self._simulate_step(root_node)
-
 
     def _check_terminal(self, board_state, last_move_loc):
         if last_move_loc is not None:
@@ -236,19 +283,28 @@ class MCTS:
             # 向一个方向检查
             for i in range(1, win_len):
                 nr, nc = r + i * dr, c + i * dc
-                if 0 <= nr < self.board_size and 0 <= nc < self.board_size and board_state[nr, nc] == player_moved:
+                if (
+                    0 <= nr < self.board_size
+                    and 0 <= nc < self.board_size
+                    and board_state[nr, nc] == player_moved
+                ):
                     count += 1
                 else:
                     break
             # 向相反方向检查
             for i in range(1, win_len):
                 nr, nc = r - i * dr, c - i * dc
-                if 0 <= nr < self.board_size and 0 <= nc < self.board_size and board_state[nr, nc] == player_moved:
+                if (
+                    0 <= nr < self.board_size
+                    and 0 <= nc < self.board_size
+                    and board_state[nr, nc] == player_moved
+                ):
                     count += 1
                 else:
                     break
             # 如果连子数达到 win_len，返回 True
-            if count >= win_len: return True
+            if count >= win_len:
+                return True
         return False
 
     def get_policy(self, node: MCTSNode, temperature=1.0):
@@ -258,13 +314,15 @@ class MCTS:
         #   temp->0: 趋向于选择访问次数最多的动作 (贪婪)。
         #   temp->inf: 趋向于均匀选择。
         # 返回一个大小为 action_dim 的向量，包含每个动作的 MCTS 概率。
-        visit_counts = np.array([child.get_visit_count() for child in node.children.values()])
+        visit_counts = np.array(
+            [child.get_visit_count() for child in node.children.values()]
+        )
         actions = [action for action in node.children.keys()]
 
         if not actions:
             return np.zeros(self.action_dim, dtype=np.int32)
 
-        if temperature == 0: # 贪婪选择访问次数最多的动作
+        if temperature == 0:  # 贪婪选择访问次数最多的动作
             best_action_idx = np.argmax(visit_counts)
             policy = np.zeros_like(visit_counts, dtype=float)
             policy[best_action_idx] = 1.0
@@ -283,20 +341,43 @@ class MCTS:
 
         return full_policy
 
+
 class MCTSAgent(Agent):
-    def __init__(self, net: PolicyValueNet, n_simulations=100, c_puct=1.0, temperature=1.0,
-                 device=torch.device("cpu"), win_len=5, action_to_location_map=None):
+    def __init__(
+        self,
+        net: PolicyValueNet,
+        n_simulations=100,
+        c_puct=1.0,
+        temperature=1.0,
+        device=torch.device("cpu"),
+        win_len=5,
+        action_to_location_map=None,
+    ):
         super().__init__(net.action_dim)
         self.net = net
-        self.mcts = MCTS(net, c_puct, n_simulations, device, win_len, action_to_location_map)
+        self.mcts = MCTS(
+            net, c_puct, n_simulations, device, win_len, action_to_location_map
+        )
         self.n_simulations = n_simulations
         self.temperature = temperature
 
-    def take_action(self, board_state,  current_player, last_move_loc,
-                      add_dirichlet_noise=False, dirichlet_alpha=0.3, noise_epsilon=0.25):
+    def take_action(
+        self,
+        board_state,
+        current_player,
+        last_move_loc,
+        add_dirichlet_noise=False,
+        dirichlet_alpha=0.3,
+        noise_epsilon=0.25,
+    ):
         # 1. 创建 MCTS 树的根节点
-        root_node = MCTSNode(parent=None, prior_p=1.0, board_state=board_state,
-                             current_player=current_player, last_move_loc=last_move_loc)
+        root_node = MCTSNode(
+            parent=None,
+            prior_p=1.0,
+            board_state=board_state,
+            current_player=current_player,
+            last_move_loc=last_move_loc,
+        )
 
         # 2. 使用网络预测根节点的策略先验和价值
         valid_action_priors, _ = self.mcts.get_policy_value(root_node)
@@ -346,11 +427,13 @@ class MCTSAgent(Agent):
                 return -1, mcts_policy  # 返回无动作
         else:
             actual_probs = mcts_policy[valid_actions]
-            action = np.random.choice(valid_actions, p=actual_probs / np.sum(actual_probs))
+            action = np.random.choice(
+                valid_actions, p=actual_probs / np.sum(actual_probs)
+            )
 
         return action, mcts_policy
 
-    def load_model(self, file_path, map_location=torch.device('cpu')):
+    def load_model(self, file_path, map_location=torch.device("cpu")):
         """
         加载模型的状态字典。
 
@@ -360,22 +443,3 @@ class MCTSAgent(Agent):
         """
         self.net.load_state_dict(torch.load(file_path, map_location=map_location))
         print(f"模型已从 {file_path} 加载")
-
-
-
-
-
-
-
-
-
-
-
-        
-
-
-
-
-
-
-

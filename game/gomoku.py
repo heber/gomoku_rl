@@ -1,12 +1,12 @@
-from gymnasium import spaces
-from gymnasium import Env
 import numpy as np
 import pygame
+from gymnasium import Env, spaces
 
 CELL_SIZE = 30
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
 RED = (255, 0, 0)
+
 
 class Gomoku(Env):
     """
@@ -16,6 +16,7 @@ class Gomoku(Env):
         render_modes (list): 支持的渲染模式，包括 "human" (人类观看) 和 "rgb_array" (RGB数组)。
         render_fps (int): 渲染帧率。
     """
+
     metadata = {"render_modes": ["human", "rgb_array"], "render_fps": 30}
 
     def __init__(self, board_size=15, win_len=5, first_hand=1, render_mode=None):
@@ -43,7 +44,9 @@ class Gomoku(Env):
 
         # 动作空间：棋盘上的所有位置
         self.action_space = spaces.Discrete(self.board_size * self.board_size)
-        self.action_to_location = {i: (i // board_size, i % board_size) for i in range(board_size * board_size)}
+        self.action_to_location = {
+            i: (i // board_size, i % board_size) for i in range(board_size * board_size)
+        }
         self._location_to_action = {v: k for k, v in self.action_to_location.items()}
 
         self.current_player = first_hand
@@ -59,15 +62,53 @@ class Gomoku(Env):
         self.render_mode = render_mode
         if self.render_mode == "human":
             import pygame
+
             pygame.init()
             pygame.display.init()
             self.window = pygame.display.set_mode((self.screen_size, self.screen_size))
             pygame.display.set_caption("Gomoku")
             self.clock = pygame.time.Clock()
+            # 选择支持中文的系统字体
+            self.font = self._get_font(24)
+
+    def _get_font(self, size: int):
+        """
+        返回一个尽可能支持中文渲染的字体对象。
+
+        优先尝试常见的中文字体；若不可用则回退到系统可用字体。
+        """
+        import pygame
+
+        try:
+            pygame.font.init()
+        except Exception:
+            pass
+
+        # 常见中文字体候选（Linux 优先）
+        candidates = [
+            "Noto Sans CJK SC",
+            "Noto Sans SC",
+            "WenQuanYi Zen Hei",
+            "WenQuanYi Micro Hei",
+            "Source Han Sans SC",
+            "SimHei",
+            "Arial Unicode MS",
+            "DejaVu Sans",
+        ]
+
+        for name in candidates:
             try:
-                self.font = pygame.font.Font(pygame.font.get_default_font(), 24)
-            except pygame.error:
-                self.font = pygame.font.SysFont(None, 24)
+                font_path = pygame.font.match_font(name)
+                if font_path:
+                    return pygame.font.Font(font_path, size)
+            except Exception:
+                continue
+
+        # 最后兜底到默认字体（可能不支持中文）
+        try:
+            return pygame.font.Font(pygame.font.get_default_font(), size)
+        except Exception:
+            return pygame.font.SysFont(None, size)
 
     def _get_obs(self):
         """
@@ -88,7 +129,7 @@ class Gomoku(Env):
         return {
             "current_player": self.current_player,
             "last_move_location": self._last_move_location,
-            "winner": self._winner
+            "winner": self._winner,
         }
 
     def reset(self, seed=None, first_player=None):
@@ -108,7 +149,7 @@ class Gomoku(Env):
             self.current_player = first_player
         else:
             self.current_player = self._first_hand_player
-        self.current_player = 1 # always start with black
+        self.current_player = 1  # always start with black
         self._winner = None
         observation = self._get_obs()
         info = self._get_info()
@@ -127,8 +168,10 @@ class Gomoku(Env):
         返回:
             bool: 如果动作有效则返回 True，否则返回 False。
         """
-        return self.board_size > row >= 0 == self._board[row, col] and \
-            0 <= col < self.board_size
+        return (
+            self.board_size > row >= 0 == self._board[row, col]
+            and 0 <= col < self.board_size
+        )
 
     def _check_win(self, player, r, c):
         """
@@ -146,14 +189,22 @@ class Gomoku(Env):
         for dr, dc in directions:
             count = 1
             for i in range(1, self.win_len):
-                nr, nc  = r + i * dr, c + i * dc
-                if 0 <= nr < self.board_size and 0 <= nc < self.board_size and self._board[nr, nc] == player:
+                nr, nc = r + i * dr, c + i * dc
+                if (
+                    0 <= nr < self.board_size
+                    and 0 <= nc < self.board_size
+                    and self._board[nr, nc] == player
+                ):
                     count += 1
                 else:
                     break
             for i in range(1, self.win_len):
                 nr, nc = r - i * dr, c - i * dc
-                if 0 <= nr < self.board_size and 0 <= nc < self.board_size and self._board[nr, nc] == player:
+                if (
+                    0 <= nr < self.board_size
+                    and 0 <= nc < self.board_size
+                    and self._board[nr, nc] == player
+                ):
                     count += 1
                 else:
                     break
@@ -235,15 +286,20 @@ class Gomoku(Env):
             pygame.font.init()
             self.window = pygame.display.set_mode((self.screen_size, self.screen_size))
             pygame.display.set_caption("Gomoku")
-            self.font = pygame.font.SysFont('Arial', 20)
+            # 使用支持中文的字体
+            self.font = self._get_font(20)
         if self.clock is None and self.render_mode == "human":
             self.clock = pygame.time.Clock()
         canvas = pygame.Surface((self.screen_size, self.screen_size))
         canvas.fill(WHITE)
 
         for i in range(1, self.board_size):
-            pygame.draw.line(canvas, BLACK, (i * CELL_SIZE, 0), (i * CELL_SIZE, self.screen_size), 1)
-            pygame.draw.line(canvas, BLACK, (0, i * CELL_SIZE), (self.screen_size, i * CELL_SIZE), 1)
+            pygame.draw.line(
+                canvas, BLACK, (i * CELL_SIZE, 0), (i * CELL_SIZE, self.screen_size), 1
+            )
+            pygame.draw.line(
+                canvas, BLACK, (0, i * CELL_SIZE), (self.screen_size, i * CELL_SIZE), 1
+            )
         pygame.draw.rect(canvas, BLACK, (0, 0, self.screen_size, self.screen_size), 1)
 
         radius = CELL_SIZE // 2 - 3
@@ -254,15 +310,23 @@ class Gomoku(Env):
                     center_x = c_idx * CELL_SIZE + CELL_SIZE // 2
                     center_y = r_idx * CELL_SIZE + CELL_SIZE // 2
                     color = BLACK if piece_value == 1 else RED
-                    is_last_move = (self._last_move_location is not None and
-                                    self._last_move_location == (r_idx, c_idx))
+                    is_last_move = (
+                        self._last_move_location is not None
+                        and self._last_move_location == (r_idx, c_idx)
+                    )
                     if is_last_move:
                         alpha_value = 128
                         piece_surface_size = (radius * 2 + 4, radius * 2 + 4)
-                        piece_surface = pygame.Surface(piece_surface_size,
-                                                       pygame.SRCALPHA)
-                        piece_surface_center = (piece_surface_size[0] // 2, piece_surface_size[1] // 2)
-                        pygame.draw.circle(piece_surface, color, piece_surface_center, radius)
+                        piece_surface = pygame.Surface(
+                            piece_surface_size, pygame.SRCALPHA
+                        )
+                        piece_surface_center = (
+                            piece_surface_size[0] // 2,
+                            piece_surface_size[1] // 2,
+                        )
+                        pygame.draw.circle(
+                            piece_surface, color, piece_surface_center, radius
+                        )
                         piece_surface.set_alpha(alpha_value)
                         blit_x = center_x - piece_surface_center[0]
                         blit_y = center_y - piece_surface_center[1]
